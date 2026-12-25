@@ -21,6 +21,20 @@
 
 ---
 
+## 界面实机截图与功能演示
+
+> 🎬 **15 秒全功能演示视频**：[figure/oxygen_monitor_demo_15s.mp4](figure/oxygen_monitor_demo_15s.mp4)
+
+| 实时监测首页 | 历史数据与统计分析 |
+|---|---|
+| ![实时监测首页](figure/01_realtime_monitor.jpg) | ![历史数据页面](figure/02_history_data.jpg) |
+
+| 六类报警与阈值配置 | 设备通信与真机握手诊断 |
+|---|---|
+| ![报警与阈值页面](figure/03_alarms_settings.jpg) | ![设备通信页面](figure/04_device_comm.jpg) |
+
+---
+
 ## 二、硬件选型清单（BOM）、功耗与参考价格
 
 ### 2.1 完整硬件清单
