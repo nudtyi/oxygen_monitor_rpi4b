@@ -1,0 +1,19 @@
+[Unit]
+Description=Oxygen Monitor V1.0 - PreSens OXYBase WR-RS485M DO Monitoring Service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=__RUN_USER__
+SupplementaryGroups=dialout gpio
+WorkingDirectory=__APP_DIR__
+Environment=PYTHONUNBUFFERED=1
+Environment=OXYGEN_MONITOR_HOST=0.0.0.0
+Environment=OXYGEN_MONITOR_PORT=5050
+ExecStart=__APP_DIR__/.venv/bin/python __APP_DIR__/app.py --host 0.0.0.0 --port 5050 --no-browser
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>{{ app_name }} - {{ device_model }}</title>
+    <link rel="stylesheet" href="/static/css/instrument.css" />
+    <!-- 优先加载本地静态 ECharts 或官方 CDN，若无网络自动回退至内置离线 Canvas 兼容引擎 -->
+    <script src="/static/js/echarts.min.js" onerror="this.remove()"></script>
+    <script>
+        if (!window.echarts) {
+            document.write('<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"><\/script>');
+        }
+    </script>
+    <script src="/static/js/echarts-offline.js"></script>
+</head>
+<body>
+    <!-- 顶部工业仪器状态栏 -->
+    <header class="inst-header">
+        <div class="inst-title-block">
+            <div class="inst-logo">DO</div>
+            <div>
+                <h1>{{ app_name }} <span class="model-tag">{{ device_model }}</span></h1>
+                <p class="inst-sub">工业级光学溶解氧在线监测上位机系统</p>
+            </div>
+        </div>
+
+        <nav class="inst-nav">
+            <button class="nav-tab active" data-view="realtime">实时监测</button>
+            <button class="nav-tab" data-view="history">历史数据</button>
+            <button class="nav-tab" data-view="alarms">
+                报警与阈值
+                <span id="navAlarmCount" class="alarm-pill hidden">0</span>
+            </button>
+            <button class="nav-tab" data-view="comm">设备通信</button>
+            <button id="btnRelayPower" class="nav-tab relay-btn on" type="button" title="控制 GPIO17 继电器通断探头 12V 供电">⚡ 探头已通电</button>
+            <button id="btnExitApp" class="nav-tab exit-btn" type="button" title="安全退出上位机软件">⏻ 退出</button>
+        </nav>
+
+        <div class="inst-status-strip">
+            <div class="status-cell">
+                <span class="st-label">运行模式</span>
+                <span id="topRunModeBadge" class="mode-badge real">Modbus RTU 在线监测</span>
+            </div>
+            <div class="status-cell">
+                <span class="st-label">当前串口 / 连接</span>
+                <span id="topConnState" class="st-val err">未连接</span>
+            </div>
+            <div class="status-cell">
+                <span class="st-label">通信状态</span>
+                <span id="topCommState" class="st-val err">等待连接</span>
+            </div>
+            <div class="status-cell">
+                <span class="st-label">当前系统时间</span>
+                <span id="topCurrentClock" class="st-val mono">--:--:--</span>
+            </div>
+            <div class="status-cell">
+                <span class="st-label">数据更新时间</span>
+                <span id="topUpdatedClock" class="st-val mono">不可用</span>
+            </div>
+        </div>
+    </header>
+
+    <!-- 活跃告警通栏提示 -->
+    <div id="activeAlarmBar" class="alarm-bar hidden">
+        <span class="alarm-dot"></span>
+        <strong id="activeAlarmBarTitle">当前活跃报警：</strong>
+        <span id="activeAlarmBarList"></span>
+        <button class="btn-xs" onclick="window.switchView('alarms')">前往报警中心</button>
+    </div>
+
+    <main class="inst-main">
+        <!-- ======================= 1. 实时监测页面 ======================= -->
+        <section id="view-realtime" class="view-section active">
+            <div class="instrument-top-grid">
+                <!-- 左侧：溶解氧五种单位同步显示面板（mg/L 为主测量值） -->
+                <div class="panel do-five-panel" id="doMainPanel">
+                    <div class="panel-head">
+                        <span class="panel-title">溶解氧实时测量 (DISSOLVED OXYGEN - 5 UNITS)</span>
+                        <span id="doSourceTag" class="source-chip na">未连接探头</span>
+                    </div>
+
+                    <div class="do-layout">
+                        <!-- 主测量值 mg/L -->
+                        <div class="do-primary-box">
+                            <span class="primary-caption">主测量浓度 (基础单位)</span>
+                            <div class="primary-readout">
+                                <span id="valDoMgL" class="digit-xl">--.--</span>
+                                <span class="unit-xl">mg/L</span>
+                            </div>
+                            <div class="env-ref-line">
+                                <span>环境气压: <strong id="valPressure">--</strong></span>
+                                <span>水体盐度: <strong id="valSalinity">--</strong></span>
+                            </div>
+                        </div>
+
+                        <!-- 其余四种同步换算指标 -->
+                        <div class="do-secondary-grid">
+                            <div class="sub-meter">
+                                <span class="sub-label">氧体积百分比 (% vol)</span>
+                                <div class="sub-readout">
+                                    <span id="valDoVolPct" class="digit-md accent-cyan">--</span>
+                                    <span id="unitDoVolPct" class="unit-sm">% vol</span>
+                                </div>
+                                <span class="formula-hint">= %SAT × 20.95%</span>
+                            </div>
+
+                            <div class="sub-meter">
+                                <span class="sub-label">质量分数 (ppm)</span>
+                                <div class="sub-readout">
+                                    <span id="valDoPpm" class="digit-md">--</span>
+                                    <span class="unit-sm">ppm</span>
+                                </div>
+                                <span class="formula-hint">淡水条件近似值</span>
+                            </div>
+
+                            <div class="sub-meter">
+                                <span class="sub-label">毫摩尔浓度 (mmol/L)</span>
+                                <div class="sub-readout">
+                                    <span id="valDoMmolL" class="digit-md">--</span>
+                                    <span class="unit-sm">mmol/L</span>
+                                </div>
+                                <span class="formula-hint">= mg/L / 31.998</span>
+                            </div>
+
+                            <div class="sub-meter sat-meter">
+                                <span class="sub-label">氧饱和度 (%SAT)</span>
+                                <div class="sub-readout">
+                                    <span id="valDoSat" class="digit-md accent-amber">--</span>
+                                    <span id="unitDoSat" class="unit-sm">%</span>
+                                </div>
+                                <span id="hintDoSat" class="formula-hint">依据水温/气压/盐度计算</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 右侧：水体温度与探头光学状态面板（单卡满高，界面协调） -->
+                <div class="temp-single-column">
+                    <div class="panel temp-panel temp-hero-panel">
+                        <div class="panel-head">
+                            <span class="panel-title">水体温度 (WATER TEMP)</span>
+                            <span id="waterTempTag" class="source-chip na">不可用</span>
+                        </div>
+                        <div class="temp-hero-body">
+                            <div class="temp-hero-readout">
+                                <span id="valWaterTempC" class="digit-xl cyan">不可用</span>
+                                <span id="unitWaterTempC" class="unit-xl"></span>
+                            </div>
+                            <div class="temp-sub-grid">
+                                <div class="temp-sub-box">
+                                    <span class="sub-label">华氏温度</span>
+                                    <div class="temp-sub-val">
+                                        <strong id="valWaterTempF">不可用</strong>
+                                        <span id="unitWaterTempF" class="unit-sm"></span>
+                                    </div>
+                                </div>
+                                <div class="temp-sub-box">
+                                    <span class="sub-label">光学相位 / 采样</span>
+                                    <div class="temp-sub-val">
+                                        <strong id="valProbePhase">--</strong>
+                                        <span id="valProbeInterval" class="unit-sm"></span>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="temp-foot" id="waterTempFoot">PreSens 内置 NTC 实测水温 · 参与 %SAT 与 % vol 换算</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 实时曲线控制工具栏 -->
+            <div class="panel chart-toolbar-panel">
+                <div class="toolbar-left">
+                    <span class="toolbar-label">实时曲线控制：</span>
+                    <button id="btnPauseResume" class="btn-inst primary">⏸ 暂停刷新</button>
+                    <button id="btnClearTrend" class="btn-inst warn">🧹 清除当前显示曲线</button>
+                    <button id="btnRestoreTrend" class="btn-inst ghost hidden">↺ 恢复完整窗口</button>
+                    <span id="trendStateText" class="toolbar-state">● 实时更新中</span>
+                </div>
+                <div class="toolbar-right">
+                    <span class="toolbar-label">时间窗口：</span>
+                    <div class="window-group">
+                        <button class="win-btn" data-sec="60">1 分钟</button>
+                        <button class="win-btn active" data-sec="300">5 分钟</button>
+                        <button class="win-btn" data-sec="900">15 分钟</button>
+                        <button class="win-btn" data-sec="1800">30 分钟</button>
+                        <button class="win-btn" data-sec="3600">1 小时</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 独立双图：DO 趋势图 + 双温度趋势图 -->
+            <div class="dual-charts-grid">
+                <div class="panel chart-panel">
+                    <div class="panel-head">
+                        <span class="panel-title">溶解氧 (DO) 浓度实时趋势曲线 (mg/L)</span>
+                        <span class="panel-hint">含高/低限报警阈值线</span>
+                    </div>
+                    <div id="rtDoChart" class="echart-canvas"></div>
+                </div>
+
+                <div class="panel chart-panel">
+                    <div class="panel-head">
+                        <span class="panel-title">水体温度实时趋势曲线 (℃)</span>
+                        <span class="panel-hint">探头内置 NTC 实时采样</span>
+                    </div>
+                    <div id="rtTempChart" class="echart-canvas"></div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ======================= 2. 历史数据页面 ======================= -->
+        <section id="view-history" class="view-section">
+            <div class="panel">
+                <div class="filter-row">
+                    <div class="field-item">
+                        <label>快速选日期</label>
+                        <input type="date" id="histQuickDate" />
+                    </div>
+                    <div class="field-item">
+                        <label>起始时间</label>
+                        <input type="datetime-local" id="histStart" />
+                    </div>
+                    <div class="field-item">
+                        <label>结束时间</label>
+                        <input type="datetime-local" id="histEnd" />
+                    </div>
+                    <div class="filter-actions">
+                        <button class="btn-inst ghost" onclick="window.applyHistoryHours(1)">近 1 小时</button>
+                        <button class="btn-inst ghost" onclick="window.applyHistoryHours(24)">近 24 小时</button>
+                        <button class="btn-inst primary" id="btnSearchHistory">🔍 查询历史</button>
+                        <button class="btn-inst success" id="btnExportHistoryCsv">⬇ 导出 CSV</button>
+                    </div>
+                </div>
+
+                <div class="summary-strip">
+                    <div class="sum-box"><span>记录总数</span><strong id="sumCount">0</strong></div>
+                    <div class="sum-box"><span>DO 均值</span><strong id="sumDoMean">--</strong></div>
+                    <div class="sum-box"><span>DO 最低 / 最高</span><strong id="sumDoMinMax">--</strong></div>
+                    <div class="sum-box"><span>DO 标准差 (NumPy)</span><strong id="sumDoStd">--</strong></div>
+                    <div class="sum-box"><span>水体温度均值</span><strong id="sumWaterMean">--</strong></div>
+                </div>
+            </div>
+
+            <div class="dual-charts-grid">
+                <div class="panel chart-panel">
+                    <div class="panel-head"><span class="panel-title">DO 浓度历史曲线 (mg/L)</span></div>
+                    <div id="histDoChart" class="echart-canvas"></div>
+                </div>
+                <div class="panel chart-panel">
+                    <div class="panel-head"><span class="panel-title">水体温度历史曲线 (℃)</span></div>
+                    <div id="histTempChart" class="echart-canvas"></div>
+                </div>
+            </div>
+
+            <div class="panel">
+                <div class="panel-head">
+                    <span class="panel-title">历史测量数据明细表（SQLite measurement_data 基础单位持久化）</span>
+                </div>
+                <div class="table-wrap">
+                    <table class="inst-table">
+                        <thead>
+                            <tr>
+                                <th>ID</th>
+                                <th>时间戳</th>
+                                <th>DO (mg/L)</th>
+                                <th>DO (% vol)</th>
+                                <th>DO (ppm)</th>
+                                <th>DO (mmol/L)</th>
+                                <th>%SAT</th>
+                                <th>水体温度 (℃)</th>
+                                <th>压力 (hPa)</th>
+                                <th>盐度 (PSU)</th>
+                                <th>数据来源</th>
+                                <th>质量/状态</th>
+                            </tr>
+                        </thead>
+                        <tbody id="histTableBody">
+                            <tr><td colspan="12" class="empty-td">点击“查询历史”加载数据</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+        <!-- ======================= 3. 报警与阈值设置页面 ======================= -->
+        <section id="view-alarms" class="view-section">
+            <div class="alarms-top-grid">
+                <!-- 阈值与模拟参数设置 -->
+                <form id="settingsForm" class="panel">
+                    <div class="panel-head">
+                        <span class="panel-title">六类报警阈值与环境参数设置</span>
+                    </div>
+                    <div class="form-grid-2">
+                        <div class="field-item">
+                            <label>DO 低值报警阈值 (mg/L)</label>
+                            <input type="number" id="setDoLow" step="0.1" min="0" max="45" required />
+                        </div>
+                        <div class="field-item">
+                            <label>DO 高值报警阈值 (mg/L)</label>
+                            <input type="number" id="setDoHigh" step="0.1" min="0.5" max="50" required />
+                        </div>
+                        <div class="field-item">
+                            <label>水温低值报警阈值 (℃)</label>
+                            <input type="number" id="setWtLow" step="0.5" min="-5" max="60" required />
+                        </div>
+                        <div class="field-item">
+                            <label>水温高值报警阈值 (℃)</label>
+                            <input type="number" id="setWtHigh" step="0.5" min="0" max="65" required />
+                        </div>
+                        <div class="field-item">
+                            <label>数据超时报警阈值 (秒)</label>
+                            <input type="number" id="setTimeoutSec" step="1" min="2" max="3600" required />
+                        </div>
+                        <div class="field-item">
+                            <label>采样轮询周期 (秒)</label>
+                            <input type="number" id="setSampleInterval" step="1" min="1" max="300" required />
+                        </div>
+                    </div>
+
+                    <div class="form-actions">
+                        <span id="settingsFeedback" class="feedback-msg"></span>
+                        <button type="submit" class="btn-inst primary">💾 保存阈值与采集周期</button>
+                    </div>
+                </form>
+
+                <!-- 六类报警状态指示矩阵 -->
+                <div class="panel">
+                    <div class="panel-head">
+                        <span class="panel-title">报警通道实时监控矩阵</span>
+                        <button class="btn-inst ghost" id="btnRefreshAlarms">↻ 刷新事件</button>
+                    </div>
+                    <div class="alarm-matrix" id="alarmMatrixGrid">
+                        <div class="matrix-card" data-atype="DO_LOW"><strong>DO 低值报警</strong><span>正常</span></div>
+                        <div class="matrix-card" data-atype="DO_HIGH"><strong>DO 高值报警</strong><span>正常</span></div>
+                        <div class="matrix-card" data-atype="WATER_TEMP_HIGH"><strong>水温高值报警</strong><span>正常</span></div>
+                        <div class="matrix-card" data-atype="WATER_TEMP_LOW"><strong>水温低值报警</strong><span>正常</span></div>
+                        <div class="matrix-card" data-atype="COMM_INTERRUPTED"><strong>通信中断报警</strong><span>正常</span></div>
+                        <div class="matrix-card" data-atype="DATA_TIMEOUT"><strong>数据超时报警</strong><span>正常</span></div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="panel">
+                <div class="panel-head">
+                    <span class="panel-title">报警历史事件流水表 (SQLite alarm_events)</span>
+                </div>
+                <div class="table-wrap">
+                    <table class="inst-table">
+                        <thead>
+                            <tr>
+                                <th>ID</th>
+                                <th>触发时间</th>
+                                <th>恢复时间</th>
+                                <th>报警类型</th>
+                                <th>级别</th>
+                                <th>状态</th>
+                                <th>数据来源</th>
+                                <th>报警详情</th>
+                            </tr>
+                        </thead>
+                        <tbody id="alarmEventsBody">
+                            <tr><td colspan="8" class="empty-td">暂无报警事件</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+        <!-- ======================= 4. 设备通信管理页面 ======================= -->
+        <section id="view-comm" class="view-section">
+            <div class="comm-grid">
+                <div class="panel">
+                    <div class="panel-head">
+                        <span class="panel-title">RS485 / Modbus RTU 设备通信参数配置</span>
+                    </div>
+
+                    <div class="port-select-row">
+                        <div class="field-item flex-1">
+                            <label>串口选择（自动搜索结果）</label>
+                            <select id="commPortSelect">
+                                <option value="">-- 请点击右侧“自动搜索串口” --</option>
+                            </select>
+                        </div>
+                        <button type="button" class="btn-inst primary" id="btnScanPorts">🔎 自动搜索串口</button>
+                    </div>
+
+                    <div class="field-item">
+                        <label>或手动输入串口名称（业务代码零硬编码）</label>
+                        <input type="text" id="commPortManual" placeholder="由上方下拉框选择或手动输入系统实际端口" />
+                    </div>
+
+                    <div class="form-grid-2">
+                        <div class="field-item">
+                            <label>波特率 (Baudrate)</label>
+                            <select id="commBaudrate">
+                                <option value="">-- 请根据设备手册选择 --</option>
+                                <option value="4800">4800</option>
+                                <option value="9600">9600</option>
+                                <option value="19200">19200</option>
+                                <option value="38400">38400</option>
+                                <option value="57600">57600</option>
+                                <option value="115200">115200</option>
+                            </select>
+                        </div>
+                        <div class="field-item">
+                            <label>数据位 (Data Bits)</label>
+                            <select id="commBytesize">
+                                <option value="">-- 请选择 --</option>
+                                <option value="8">8</option>
+                                <option value="7">7</option>
+                            </select>
+                        </div>
+                        <div class="field-item">
+                            <label>校验位 (Parity)</label>
+                            <select id="commParity">
+                                <option value="">-- 请选择 --</option>
+                                <option value="N">None (无校验)</option>
+                                <option value="E">Even (偶校验)</option>
+                                <option value="O">Odd (奇校验)</option>
+                            </select>
+                        </div>
+                        <div class="field-item">
+                            <label>停止位 (Stop Bits)</label>
+                            <select id="commStopbits">
+                                <option value="">-- 请选择 --</option>
+                                <option value="1">1</option>
+                                <option value="2">2</option>
+                            </select>
+                        </div>
+                        <div class="field-item">
+                            <label>Modbus 从站地址 (1 ~ 247)</label>
+                            <input type="number" id="commSlaveId" min="1" max="247" placeholder="请按手册输入从站 ID" />
+                        </div>
+                        <div class="field-item">
+                            <label>通信超时 (秒)</label>
+                            <input type="number" id="commTimeout" min="0.2" max="10" step="0.1" value="1.5" />
+                        </div>
+                    </div>
+
+                    <div class="form-actions">
+                        <span id="commTestResult" class="feedback-msg"></span>
+                        <button type="button" class="btn-inst ghost" id="btnDisconnectComm">⏹ 断开连接</button>
+                        <button type="button" class="btn-inst warn" id="btnTestConn">⚡ 只读连接测试</button>
+                        <button type="button" class="btn-inst primary" id="btnSaveComm">🔌 保存并连接探头</button>
+                    </div>
+                </div>
+
+                <!-- 实时通信日志面板 -->
+                <div class="panel comm-log-panel">
+                    <div class="panel-head">
+                        <span class="panel-title">设备通信诊断日志 (COMMUNICATION LOG)</span>
+                        <div>
+                            <button class="btn-inst ghost" id="btnRefreshCommLogs">↻ 刷新</button>
+                            <button class="btn-inst ghost" id="btnClearCommLogs">清空日志</button>
+                        </div>
+                    </div>
+                    <div id="commLogConsole" class="log-console"></div>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <script src="/static/js/monitor.js"></script>
+</body>
+</html>
