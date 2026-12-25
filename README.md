@@ -1,6 +1,8 @@
 # Oxygen Monitor V1.0（树莓派 4B 64-bit 完整工程版）
 ## PreSens OXYBase® WR-RS485M 工业级光学溶解氧在线监测系统
 
+**中文** | [English](README_EN.md)
+
 本文档面向**零基础新人与后续维护工程师**，完整涵盖本系统的**硬件选型与成本、实物接线图、PreSens Modbus RTU 通讯协议、软件分层架构、逐文件程序说明、REST API、一键部署与故障排查**。照本文档即可从零搭出整套系统并完成二次开发。
 
 ---
